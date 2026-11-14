@@ -533,6 +533,17 @@ An existing local source tree:
 wine-builder --source local --local-dir ~/my-wine-src
 ```
 
+Build inside a container (no host build deps — Podman or Docker):
+
+```bash
+wine-builder --source staging --container
+```
+
+> With neither `--container` nor `--no-container`, an interactive run asks
+> whether to build natively or in a container. The image is built (and
+> rebuilt when the `Containerfile` or your UID changes) automatically on
+> first use. Output still lands in your normal `buildz/` on the host.
+
 Continue an interrupted build:
 
 ```bash
@@ -586,6 +597,8 @@ wine-builder --uninstall
 | `--build-type TYPE` | `release` (default) \| `debug` \| `debugoptimized` |
 | `--native` | Compile with `-march=native` (faster, non-portable) |
 | `--lto` | Enable link-time optimisation |
+| `--container` | Build inside a Podman/Docker image (no host deps) |
+| `--no-container` | Build natively on this host (skip the method prompt) |
 | `--resume` | Continue an interrupted build (skip configure) |
 | `--verbose` | Stream raw make output |
 | `--list` | Show installed builds |

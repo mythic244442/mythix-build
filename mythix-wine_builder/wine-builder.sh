@@ -255,6 +255,8 @@ KEEP_SYMBOLS=false      # --keep-symbols: skip strip, keep debug info
 BUILD_TYPE="release"    # --build-type release|debug|debugoptimized
 NATIVE_MARCH=false      # --native: compile with -march=native (non-portable)
 LTO=false               # --lto: enable link-time optimisation (slow link)
+CONTAINER_BUILD=""      # --container/--no-container: build inside Podman/Docker
+                        # ("" = ask interactively, true = container, false = native)
 
 # ══════════════════════════════════════════════════════════════════════════
 #  Usage
@@ -291,6 +293,11 @@ ${C_B}Build options:${C_R}
   --resume            Skip configure if Makefile already exists
   --verbose           Stream raw make output instead of the progress bar
   --cfg PATH          Use an alternate customization.cfg
+
+${C_B}Build method:${C_R}
+  --container         Build inside a Podman/Docker image (no host deps)
+  --no-container      Build natively on this host (skip the method prompt)
+                      With neither flag, an interactive run asks which to use.
 
 ${C_B}General:${C_R}
   --list              Show all installed builds in buildz/install/
@@ -347,6 +354,8 @@ while [ "$#" -gt 0 ]; do
         --build-type) BUILD_TYPE="$2";        shift 2 ;;
         --native)    NATIVE_MARCH=true;       shift   ;;
         --lto)       LTO=true;                shift   ;;
+        --container)    CONTAINER_BUILD=true;  shift   ;;
+        --no-container) CONTAINER_BUILD=false; shift   ;;
         --resume)    RESUME=true;             shift   ;;
         --verbose)   VERBOSE_BUILD=true;      shift   ;;
         --no-pull)   NO_PULL=true;            shift   ;;
@@ -469,6 +478,207 @@ uninstall_build() {
     msg "Uninstall complete: ${target}"
 }
 
+# ══════════════════════════════════════════════════════════════════════════
+#  Container build support  (mirrors the Neutron builder's lib/50-container.sh)
+#
+#  pick_build_method   — ask native vs container when neither flag was given
+#  _detect_container_engine — find podman or docker
+#  run_container_build — build the image if needed, then re-exec inside it
+# ══════════════════════════════════════════════════════════════════════════
+_detect_container_engine() {
+    if command -v podman >/dev/null 2>&1; then
+        printf 'podman'
+    elif command -v docker >/dev/null 2>&1; then
+        printf 'docker'
+    else
+        printf ''
+    fi
+}
+
+pick_build_method() {
+    # Already decided by --container / --no-container
+    [ -n "$CONTAINER_BUILD" ] && return 0
+    # No controlling terminal — default to native (we may already be inside
+    # the container, which is launched with --no-container anyway).
+    ( : >/dev/tty ) 2>/dev/null || { CONTAINER_BUILD=false; return 0; }
+
+    local _engine; _engine="$(_detect_container_engine)"
+
+    section "Build method"
+    local _native_desc="Native     — build directly on this machine (requires deps)"
+    local _container_desc="Container  — build inside Podman/Docker (no local deps)"
+    [ -n "$_engine" ] && _container_desc="${_container_desc}  [${_engine}]"
+    [ -z "$_engine" ] && _container_desc="${_container_desc}  (not available — install podman/docker)"
+
+    local _key
+    if command -v fzf >/dev/null 2>&1; then
+        local picked
+        picked=$(
+            printf 'native\t%s\n'    "$_native_desc"
+            printf 'container\t%s\n' "$_container_desc"
+        ) && picked=$(
+            printf '%s\n' "$picked" \
+            | fzf --prompt="Build method > " --header="Select build method" \
+                  --with-nth=2 --delimiter=$'\t' --height=10% --border \
+            || true
+        )
+        [ -n "$picked" ] || { CONTAINER_BUILD=false; ok "Build method: native (default)"; return 0; }
+        _key="$(printf '%s' "$picked" | cut -d$'\t' -f1)"
+    else
+        printf "  ${C_B}1) ${_native_desc}${C_R}\n"
+        printf "  ${C_B}2) ${_container_desc}${C_R}\n\n"
+        printf "  ${C_CYN}Build method [1=native, 2=container]:${C_R} "
+        local _pick; read -r _pick </dev/tty
+        case "$_pick" in 2) _key="container" ;; *) _key="native" ;; esac
+    fi
+
+    case "$_key" in
+        container)
+            [ -n "$_engine" ] || err "No container engine found. Install podman or docker first.
+     Podman (recommended): sudo apt install podman
+     Docker: https://docs.docker.com/engine/install/"
+            CONTAINER_BUILD=true;  ok "Build method: container (${_engine})" ;;
+        *)
+            CONTAINER_BUILD=false; ok "Build method: native" ;;
+    esac
+}
+
+run_container_build() {
+    local engine; engine="$(_detect_container_engine)"
+    [ -n "$engine" ] || err "No container engine found (podman or docker required)."
+
+    local image_name="mythix-wine_builder"
+    # The Containerfile lives next to this script (source tree) or in _LIB_DIR
+    # (installed layout).  The build context is its directory.
+    local containerfile="${SCRIPT_DIR}/Containerfile"
+    [ -f "$containerfile" ] || containerfile="${_LIB_DIR}/Containerfile"
+    [ -f "$containerfile" ] || \
+        err "Containerfile not found (looked in ${SCRIPT_DIR} and ${_LIB_DIR})."
+    local _build_context; _build_context="$(dirname "$containerfile")"
+
+    # ── Build / rebuild the image when needed ─────────────────────────────
+    # The image bakes in UID/GID/username, so a mismatch (image built by a
+    # different user, or a changed Containerfile) forces a rebuild.
+    local _need_build=false
+    if ! "$engine" image exists "$image_name" 2>/dev/null; then
+        _need_build=true; msg "Image not found — will build."
+    else
+        local _image_uid
+        _image_uid=$("$engine" run --rm "$image_name" id -u 2>/dev/null || true)
+        if [ "$_image_uid" != "$(id -u)" ]; then
+            warn "Image was built for UID ${_image_uid:-?} but you are UID $(id -u) — rebuilding"
+            "$engine" rmi -f "$image_name" >/dev/null 2>&1 || true
+            _need_build=true
+        else
+            ok "Container image found: ${image_name}  (UID matches)"
+        fi
+    fi
+    local _cf_sum; _cf_sum="$(sha256sum "$containerfile" | cut -d' ' -f1)"
+    if [ "$_need_build" = "false" ]; then
+        local _img_sum
+        _img_sum="$("$engine" image inspect \
+            --format '{{ index .Config.Labels "mythix.containerfile.sha256" }}' \
+            "$image_name" 2>/dev/null || true)"
+        if [ "$_img_sum" != "$_cf_sum" ]; then
+            warn "Containerfile changed since the image was built — rebuilding"
+            "$engine" rmi -f "$image_name" >/dev/null 2>&1 || true
+            _need_build=true
+        fi
+    fi
+    if [ "$_need_build" = "true" ]; then
+        section "Building container image"
+        msg "Building ${image_name} (this takes a few minutes)..."
+        msg2 "Containerfile: $containerfile"
+        msg2 "BUILD_USER=$(whoami)  BUILD_UID=$(id -u)  BUILD_GID=$(id -g)"
+        run "$engine" build \
+            --build-arg "BUILD_USER=$(whoami)" \
+            --build-arg "BUILD_UID=$(id -u)" \
+            --build-arg "BUILD_GID=$(id -g)" \
+            --label "mythix.containerfile.sha256=${_cf_sum}" \
+            -t "$image_name" -f "$containerfile" "$_build_context"
+        ok "Container image built: ${image_name}"
+    fi
+
+    # ── Re-invoke this script inside the container with --no-container ─────
+    local vol_flag=":z"
+    local -a inner_args=( "--no-container" )
+    [ -n "$WINE_SOURCE_KEY" ]    && inner_args+=( "--source" "$WINE_SOURCE_KEY" )
+    [ -n "$WINE_SOURCE_URL" ]    && inner_args+=( "--url" "$WINE_SOURCE_URL" )
+    [ -n "$WINE_SOURCE_BRANCH" ] && inner_args+=( "--branch" "$WINE_SOURCE_BRANCH" )
+    [ -n "$BUILD_NAME" ]         && inner_args+=( "--name" "$BUILD_NAME" )
+    [ "$JOBS" != "$(nproc)" ]    && inner_args+=( "--jobs" "$JOBS" )
+    [ "$SKIP_32BIT" = "true" ]   && inner_args+=( "--skip-32" )
+    [ "$NO_CCACHE" = "true" ]    && inner_args+=( "--no-ccache" )
+    [ "$KEEP_SYMBOLS" = "true" ] && inner_args+=( "--keep-symbols" )
+    [ "$BUILD_TYPE" != "release" ] && inner_args+=( "--build-type" "$BUILD_TYPE" )
+    [ "$NATIVE_MARCH" = "true" ] && inner_args+=( "--native" )
+    [ "$LTO" = "true" ]          && inner_args+=( "--lto" )
+    [ "$RESUME" = "true" ]       && inner_args+=( "--resume" )
+    [ "$VERBOSE_BUILD" = "true" ] && inner_args+=( "--verbose" )
+    [ "$NO_PULL" = "true" ]      && inner_args+=( "--no-pull" )
+    [ "$UPDATE_MODE" = "true" ]  && inner_args+=( "--update" )
+    [ "${DRY_RUN:-0}" -eq 1 ]    && inner_args+=( "--dry-run" )
+
+    # A --local-dir source tree lives on the host; mount it read-only.
+    local -a local_mount=()
+    if [ "$WINE_SOURCE_KEY" = "local" ] && [ -n "$LOCAL_SOURCE_DIR" ]; then
+        local_mount=( -v "${LOCAL_SOURCE_DIR}:/wine-src:ro,${vol_flag#:}" )
+        inner_args+=( "--local-dir" "/wine-src" )
+    fi
+
+    # Persistent data dir (buildz/ + src/) maps host _DATA_DIR → /data.
+    # Matches the WORKDIR the Containerfile pre-creates and chowns.
+    local container_home="/home/$(whoami)/wine-builder"
+    local container_data="/data"
+    mkdir -p "$_DATA_DIR"
+    inner_args+=( "--dest" "${container_data}/buildz" )
+    inner_args+=( "--src-dir" "${container_data}/src" )
+
+    # Optional customization.cfg → same path the container resolves to.
+    local container_cfg="/home/$(whoami)/.config/mythix-build/customization.cfg"
+    local -a cfg_mount=()
+    if [ -f "$CUSTOM_CFG" ]; then
+        cfg_mount=( -v "${CUSTOM_CFG}:${container_cfg}:ro,${vol_flag#:}" )
+        inner_args+=( "--cfg" "$container_cfg" )
+    fi
+
+    local -a engine_flags=()
+    if [ "$engine" = "podman" ]; then
+        engine_flags+=( "--userns=keep-id" )
+    else
+        engine_flags+=( "--user" "$(id -u):$(id -g)" )
+    fi
+    local tty_flag="-i"; [ -t 0 ] && tty_flag="-it"
+
+    section "Launching container build"
+    msg2 "Engine     : ${engine}"
+    msg2 "Image      : ${image_name}"
+    msg2 "Scripts    : ${SCRIPT_DIR} → ${container_home}"
+    msg2 "Data dir   : ${_DATA_DIR} → ${container_data}"
+    msg2 "Inner args : $(printf '%s ' "${inner_args[@]}")"
+
+    "$engine" run --rm $tty_flag \
+        "${engine_flags[@]}" \
+        -v "${SCRIPT_DIR}:${container_home}${vol_flag}" \
+        "${cfg_mount[@]}" \
+        "${local_mount[@]+"${local_mount[@]}"}" \
+        -v "${_DATA_DIR}:${container_data}${vol_flag}" \
+        -v "mythix-wine_builder-ccache:/home/$(whoami)/.ccache${vol_flag}" \
+        "$image_name" \
+        bash "${container_home}/wine-builder.sh" "${inner_args[@]}"
+    local _container_exit=$?
+
+    # If we ran as root but the script dir belongs to a user, hand the
+    # outputs back so they can be used without sudo.
+    local _dir_uid _dir_gid
+    _dir_uid=$(stat -c '%u' "$SCRIPT_DIR"); _dir_gid=$(stat -c '%g' "$SCRIPT_DIR")
+    if [ "$_dir_uid" != "0" ] && [ "$(id -u)" = "0" ]; then
+        msg "Fixing output ownership → ${_dir_uid}:${_dir_gid}"
+        chown -R "${_dir_uid}:${_dir_gid}" "$_DATA_DIR" 2>/dev/null || true
+    fi
+    exit "$_container_exit"
+}
+
 # ── Early-exit dispatch for --list, --uninstall, --update ─────────────────
 # These modes do their work and exit before the source menu or build flow.
 if [ -n "$UNINSTALL_NAME" ]; then
@@ -498,6 +708,14 @@ if [ "$UPDATE_MODE" = true ]; then
     [ -n "$WINE_SOURCE_KEY" ] || \
         err "--update requires --source NAME (or a prior build in builds.log)"
 fi
+
+# ── Build method: native or container ─────────────────────────────────────
+# Ask (or honour --container/--no-container).  When container is chosen we
+# (re)build the image and re-exec this script inside it with --no-container,
+# then exit — so nothing below runs on the host.  The source menu, version
+# picker and the whole build then happen inside the container.
+pick_build_method
+[ "$CONTAINER_BUILD" = "true" ] && run_container_build
 
 # ══════════════════════════════════════════════════════════════════════════
 #  Error recovery trap
