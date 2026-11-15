@@ -1649,16 +1649,33 @@ fix_opencl_headers() {
         return
     fi
 
+    # Decide how to write under /usr/include: directly as root, via sudo if
+    # available, otherwise we can't — and OpenCL is optional, so degrade
+    # gracefully rather than aborting the whole build (e.g. inside the
+    # container, where the build user has no sudo; the image bakes the
+    # symlink in at build time so compat_h is already present above).
+    local -a _priv=()
+    if [ "$(id -u)" = 0 ]; then
+        _priv=()
+    elif command -v sudo >/dev/null 2>&1; then
+        _priv=( sudo )
+    else
+        warn "No privileges to create the OpenCL compat symlink — OpenCL will be disabled."
+        warn "To enable it, create it once manually:"
+        warn "  mkdir -p /usr/include/OpenCL && ln -sf $linux_h $compat_h"
+        return
+    fi
+
     msg2 "Creating OpenCL compat symlink (macOS path expected by configure)..."
     if [ "$DRY_RUN" -eq 0 ]; then
-        sudo mkdir -p /usr/include/OpenCL
-        sudo ln -sf "$linux_h" "$compat_h" \
-            || err "Could not create $compat_h — run manually:
-       sudo mkdir -p /usr/include/OpenCL
-       sudo ln -sf $linux_h $compat_h"
-        ok "OpenCL compat symlink created"
+        if "${_priv[@]}" mkdir -p /usr/include/OpenCL && \
+           "${_priv[@]}" ln -sf "$linux_h" "$compat_h"; then
+            ok "OpenCL compat symlink created"
+        else
+            warn "Could not create $compat_h — OpenCL will be disabled in this build."
+        fi
     else
-        dim "  [dry-run] sudo mkdir -p /usr/include/OpenCL && sudo ln -sf $linux_h $compat_h"
+        dim "  [dry-run] ${_priv[*]} mkdir -p /usr/include/OpenCL && ${_priv[*]} ln -sf $linux_h $compat_h"
     fi
 }
 

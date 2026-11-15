@@ -82,6 +82,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ocl-icd-opencl-dev    ocl-icd-opencl-dev:i386 \
     && rm -rf /var/lib/apt/lists/*
 
+# OpenCL compat symlink: Wine's configure looks for the macOS header path
+# <OpenCL/opencl.h>.  Create it here as root so the unprivileged build user
+# doesn't need sudo at build time (wine-builder.sh's fix_opencl_headers then
+# just finds it present).
+RUN mkdir -p /usr/include/OpenCL && \
+    ln -sf /usr/include/CL/cl.h /usr/include/OpenCL/opencl.h
+
 # ── Audio & media ─────────────────────────────────────────────────────────
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libasound2-dev        libasound2-dev:i386 \
