@@ -16,6 +16,9 @@ set -euo pipefail
 IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# Absolute path to this script itself (installed as ~/.local/bin/wine-builder
+# with no .sh; the container handoff mounts it in under a normalised name).
+_SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 
 # ══════════════════════════════════════════════════════════════════════════
 #  Path resolution — works from both the source tree and after `make install`
@@ -653,13 +656,19 @@ run_container_build() {
     section "Launching container build"
     msg2 "Engine     : ${engine}"
     msg2 "Image      : ${image_name}"
-    msg2 "Scripts    : ${SCRIPT_DIR} → ${container_home}"
+    msg2 "Scripts    : ${_LIB_DIR} → ${container_home}"
+    msg2 "Launcher   : ${_SELF} → ${container_home}/wine-builder.sh"
     msg2 "Data dir   : ${_DATA_DIR} → ${container_data}"
     msg2 "Inner args : $(printf '%s ' "${inner_args[@]}")"
 
+    # Mount the engine scripts (_LIB_DIR) as the workdir, then overlay this
+    # launcher on top under a normalised name.  In the installed layout the
+    # launcher lives in bin/ (as "wine-builder", no .sh) while the helpers
+    # live in lib/; mounting both makes the container see a source-tree layout.
     "$engine" run --rm $tty_flag \
         "${engine_flags[@]}" \
-        -v "${SCRIPT_DIR}:${container_home}${vol_flag}" \
+        -v "${_LIB_DIR}:${container_home}${vol_flag}" \
+        -v "${_SELF}:${container_home}/wine-builder.sh:ro,${vol_flag#:}" \
         "${cfg_mount[@]}" \
         "${local_mount[@]+"${local_mount[@]}"}" \
         -v "${_DATA_DIR}:${container_data}${vol_flag}" \
