@@ -66,6 +66,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libwayland-dev        libwayland-dev:i386 \
     wayland-protocols \
     libxkbcommon-dev      libxkbcommon-dev:i386 \
+    libxkbregistry-dev    libxkbregistry-dev:i386 \
     libx11-dev            libx11-dev:i386 \
     libxcomposite-dev     libxcomposite-dev:i386 \
     libxcursor-dev        libxcursor-dev:i386 \
