@@ -1471,3 +1471,155 @@ The hybrid installs a standalone launcher script. Control it with:
 | `MYTHIX_PREFIX` | Exact prefix path (default: `~/.wine-neutron-pfx`) |
 | `WINE_USE_START` | Set to `1` for launcher-wrapped games (e.g., GTA IV) |
 | `PROTON_LOG` | Set to `1` for verbose Wine debug log in `/tmp/` |
+| `DXVK_HUD` | Set to `1` for the DXVK overlay |
+| `WINEARCH` | `win64` (default) or `win32` |
+
+---
+
+## Project Layout
+
+The repo is one tool per top-level directory, plus the Python frontend and the
+shared Makefile:
+
+```
+mythix-build/
+├── mythix-build.sh                       # main-menu launcher (wolf banner)
+├── Makefile                              # install / uninstall / py-* targets
+├── pyproject.toml                        # Python frontend packaging
+├── mythix_build_system/                  # Python frontend (TUI / GUI / CLI)
+├── tests/                                # pytest suite for the frontend
+├── mythix-wine_builder/                  # Wine builder (+ Containerfile)
+├── mythix-neutron_builder/               # Neutron builder
+│   ├── wine-builder.sh / *-core.sh       # engine entry points
+│   ├── lib/  phases/                     # modular phase + helper scripts
+│   ├── profiles/                         # pinned Mythix Wine recipes
+│   └── patches/                          # patch groups (mythix-ds4, custom, …)
+├── mythix-proton_builder/                # delegated GE-Proton / proton-tkg builder
+├── mythix-neutron-install/               # Neutron package manager
+├── mythix-proton-install/                # Proton download + deploy
+├── mythix-wine-proton_hybrid_builder/    # Wine-over-Proton merge
+└── mythix-wine-neutron_hybrid_builder/   # Wine-over-Neutron merge
+```
+
+Each builder runs the same from a source checkout or after `make install`. When
+installed, the launcher lands in `$PREFIX/bin/` and the engine scripts in
+`$PREFIX/lib/<tool-name>/`; from the source tree, the engine scripts sit next to
+their launcher and are found by relative path.
+
+---
+
+## Data Directories
+
+Builders keep **sources, build trees, and installed output out of the repo** — they
+live under `~/.local/share/` (and a shared cache under `~/.cache/`), so a
+`git pull` or reinstall never touches your builds:
+
+| Path | Contents |
+|------|----------|
+| `~/.local/share/mythix-wine_builder/` | Wine builder sources + `buildz/install/<name>/` output |
+| `~/.local/share/mythix-neutron_builder/` | Neutron sources + `buildz/install/<name>/` packages |
+| `~/.local/share/mythix-proton_builder/` | proton-builder checkouts + `buildz/install/` |
+| `~/.local/share/mythix-neutron-installs/` | Managed Neutron installs (`--system-wine`), each with `.mythix-meta` |
+| `~/.cache/mythix-build/wine-addons/` | Cached shared Wine Mono / Gecko tarballs |
+| `~/.config/mythix-build/` | Config (`customization.cfg` overrides, etc.) — left in place on uninstall |
+
+Steam deployments go to `~/.steam/*/compatibilitytools.d/` via
+`neutron-install --deploy` / `proton-install --deploy`.
+
+---
+
+## Building with Containers (Recommended)
+
+Both the **Wine** and **Neutron** builders can compile inside a Podman or Docker
+image instead of on your host, so you need **no build-dep packages installed on the
+host at all** — just a container engine, `git`, and `curl`. The image bakes the full
+32+64-bit Wine toolchain (cross-compilers, MinGW, the Wayland/Vulkan/X11 graphics
+stack, audio, crypto, and image libraries) and runs as your UID, so the output in
+`buildz/` on the host is owned by you — not root.
+
+Wine builder, in a container:
+
+```bash
+wine-builder --source staging --container
+```
+
+Neutron builder, in a container:
+
+```bash
+neutron-builder --profile mythix-11.19 --container
+```
+
+With neither `--container` nor `--no-container`, an **interactive run asks** whether
+to build natively or in a container; pass `--no-container` to force a native host
+build and skip the prompt.
+
+The image is built automatically on first use and **rebuilt only when it needs to
+be** — the `Containerfile` tracks a content hash, so editing it (or changing your
+UID/GID) triggers exactly one rebuild, and unchanged runs reuse the cached image.
+A `ccache` named volume persists across container builds, so recompiles stay fast.
+Podman uses `--userns=keep-id`; Docker uses `--user $(id -u):$(id -g)`.
+
+> **Why a container?** Wine's 32-bit build needs a large set of `:i386` dev
+> packages that are easy to get wrong on a host — and `gcc-multilib` conflicts with
+> the i686 cross-compilers on Ubuntu 24.04. The image gets this exactly right once.
+> The Wayland driver in particular needs `libxkbregistry-dev` (a separate package
+> from `libxkbcommon-dev` on 24.04), which the image already carries.
+
+---
+
+## Requirements
+
+**To run the tools (host, native builds):**
+
+- A Linux distribution with Bash 4+
+- `git`, `curl`, `make`
+- `fzf` (optional but recommended — enables the nicer interactive pickers; the
+  tools fall back to numbered `select` menus without it)
+- `zenity` for the GUI dialogs in the shell toolkits
+- Steam, for deploying and running Neutron/Proton packages
+- A full Wine/Proton **build toolchain** for native builds (cross-compilers, MinGW,
+  and the i386 graphics/audio/crypto dev libraries). The authoritative list is the
+  Wine builder's [`Containerfile`](mythix-wine_builder/Containerfile) — matching it
+  on the host is exactly what the container route lets you skip.
+
+**To build in a container (recommended):** just `git`, `curl`, and **Podman or
+Docker**. Nothing else.
+
+**For the Python frontend:** Python ≥ 3.10. Dependencies (`textual`, `click`) are
+installed by `make py-dev` / `pip install -e .`; the Tkinter GUI uses Python's
+built-in `tkinter` (install your distro's `python3-tk` if it's missing).
+
+**For delegated Proton builds (proton-builder):** `git`, `curl`, and a container
+engine — GE-Proton and proton-tkg bring their own build containers.
+
+---
+
+## Uninstall
+
+Remove everything the installer placed (launchers in `$PREFIX/bin/` and the engine
+directories in `$PREFIX/lib/`):
+
+```bash
+make uninstall
+```
+
+The uninstaller also offers to strip the `PATH` block it added to `~/.bashrc`. Match
+`PREFIX`/`DESTDIR` to how you installed, e.g. a system-wide uninstall:
+
+```bash
+make uninstall PREFIX=/usr/local
+```
+
+Your **config** in `~/.config/mythix-build/` and your **builds and sources** in
+`~/.local/share/mythix-*/` and `~/.cache/mythix-build/` are deliberately left in
+place — remove them by hand if you want them gone:
+
+```bash
+rm -rf ~/.config/mythix-build ~/.local/share/mythix-* ~/.cache/mythix-build
+```
+
+For the Python frontend:
+
+```bash
+pip uninstall mythix-build-system
+```
