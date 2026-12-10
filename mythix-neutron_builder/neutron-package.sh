@@ -205,104 +205,13 @@ else
         done <<< "${STEAM_LIBRARY_PATHS}"
     fi
 
-    # ── Search for any installed Proton that has lsteamclient ──────
-    # Check multiple Proton variants, not just Experimental.
-    _proton_names=(
-        "Proton - Experimental"
-        "Proton Hotfix"
-        "Proton 9.0"
-        "Proton 8.0"
-    )
-    # Also glob for any "Proton*" directories we haven't listed
-    _proton_candidates=()
-    for _root in "${_steam_roots[@]}"; do
-        _common="${_root}/steamapps/common"
-        [ -d "$_common" ] || continue
-        # Named variants first (preferred order)
-        for _pname in "${_proton_names[@]}"; do
-            [ -d "${_common}/${_pname}/files" ] && \
-                _proton_candidates+=("${_common}/${_pname}/files")
-        done
-        # Then any other Proton directories we haven't caught
-        for _pdir in "${_common}"/Proton*/files; do
-            [ -d "$_pdir" ] || continue
-            # Skip if already in the list
-            _dup=false
-            for _existing in "${_proton_candidates[@]}"; do
-                [ "$_existing" = "$_pdir" ] && { _dup=true; break; }
-            done
-            [ "$_dup" = "true" ] || _proton_candidates+=("$_pdir")
-        done
-    done
-
-    _proton_src=""
-    for _candidate in "${_proton_candidates[@]}"; do
-        if [ -f "${_candidate}/lib/wine/x86_64-windows/lsteamclient.dll" ]; then
-            _proton_src="${_candidate}"
-            break
-        fi
-    done
-
-    if [ -z "${_proton_src}" ]; then
-        warn "No local Proton install found — downloading Steam components from GitHub..."
-        msg2 "Searched ${#_proton_candidates[@]} candidate(s) across ${#_steam_roots[@]} Steam root(s)"
-
-        # Download Proton from Kron4ek's proton-archive (reliable, all versions)
-        _dl_tmp="$(mktemp -d)"
-        _dl_ok=false
-        if command -v curl >/dev/null 2>&1; then
-            # Preferred: proton-10.0-4 (matches our Wine 11.x base)
-            # Fallback through recent versions
-            for _ptag in "10.0/proton-10.0-4" "10.0/proton-10.0-3" "9.0/proton-9.0-4" "8.0/proton-8.0-5"; do
-                _dl_url="https://github.com/Kron4ek/proton-archive/releases/download/${_ptag}.tar.xz"
-                msg2 "Downloading: ${_ptag##*/}.tar.xz ..."
-                if curl -#fL "${_dl_url}" | xz -d | tar x -C "${_dl_tmp}" --strip-components=1 2>/dev/null; then
-                    if [ -d "${_dl_tmp}/files" ]; then
-                        _proton_src="${_dl_tmp}/files"
-                        _dl_ok=true
-                        ok "Downloaded ${_ptag##*/} from Kron4ek/proton-archive"
-                        break
-                    fi
-                else
-                    msg2 "${_ptag##*/} not available, trying next..."
-                fi
-            done
-        fi
-
-        if [ "$_dl_ok" = "false" ]; then
-            warn "Download failed — Steam components NOT bootstrapped."
-            warn "Steam API games may hang at startup."
-            warn "Install 'Proton Hotfix' or 'Proton - Experimental' via Steam,"
-            warn "or check your internet connection and re-run --reinstall-components."
-            rm -rf "${_dl_tmp}"
-        else
-            ok "Downloaded Proton components from GitHub"
-        fi
-    fi
-
-    if [ -n "${_proton_src:-}" ]; then
-        msg2 "Found Proton source: ${_proton_src}"
-        _lsc_files=(
-            "lib/wine/x86_64-windows/lsteamclient.dll"
-            "lib/wine/x86_64-unix/lsteamclient.so"
-            "lib/wine/i386-windows/lsteamclient.dll"
-            "lib/wine/i386-unix/lsteamclient.so"
-        )
-        _copied=0
-        for _f in "${_lsc_files[@]}"; do
-            _src="${_proton_src}/${_f}"
-            _dst="${_wine_lib_dir}/${_f#lib/wine/}"
-            if [ -f "${_src}" ]; then
-                mkdir -p "$(dirname "${_dst}")"
-                cp -f "${_src}" "${_dst}"
-                msg2 "Copied: ${_f}"
-                (( _copied++ )) || true
-            else
-                warn "Missing in Proton source: ${_f}"
-            fi
-        done
-        ok "lsteamclient bootstrap complete (${_copied} file(s) copied)"
-    fi
+    # ── lsteamclient bootstrap ─────────────────────────────────────────────
+    # NOTE: Proton downloads and Proton source copies were REMOVED.
+    # Proton tarballs mismatch our Wine base (ABI mismatch → steamclient.dll breaks).
+    # Build lsteamclient from GE source instead (NEUTRON_STEAM_BRIDGE=ge).
+    warn "Proton download path REMOVED — Proton tarballs break steamclient.dll"
+    warn "Build lsteamclient from GE source instead (NEUTRON_STEAM_BRIDGE=ge)"
+    msg2 "No lsteamclient bootstrap (use NEUTRON_STEAM_BRIDGE=ge to build from source)"
 fi
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -314,8 +223,7 @@ fi
 #    steam.exe          — Steam client stub expected by some games
 #    gameoverlayrenderer.so — in-game overlay (shift+tab)
 #
-#  We reuse _proton_src from the lsteamclient search above. If lsteamclient
-#  was already present (skipped search), we search now.
+#  This block only runs when NEUTRON_STEAM_BRIDGE=ge (built from source).
 # ══════════════════════════════════════════════════════════════════════════════
 sep "Checking for additional Steam components"
 
@@ -388,86 +296,13 @@ fi
 
 if [ "${_skip_steam_components:-false}" = "true" ]; then
     :
-elif [ -z "${_proton_src:-}" ]; then
-    warn "No Proton source found — skipping additional Steam component bootstrap."
 else
-    msg2 "Using Proton source: ${_proton_src}"
-
-    # steam_helper.exe / steam.exe
-    _steam_helper_files=(
-        "lib/wine/x86_64-windows/steam_helper.exe"
-        "lib/wine/i386-windows/steam_helper.exe"
-        "lib/wine/x86_64-windows/steam.exe"
-        "lib/wine/i386-windows/steam.exe"
-    )
-    _sh_copied=0
-    for _f in "${_steam_helper_files[@]}"; do
-        _src="${_proton_src}/${_f}"
-        _dst="${_wine_lib_dir}/${_f#lib/wine/}"
-        if [ -f "${_dst}" ]; then
-            msg2 "Kept build's own: ${_f}"   # never replace what Wine built
-        elif [ -f "${_src}" ]; then
-            mkdir -p "$(dirname "${_dst}")"
-            cp -f "${_src}" "${_dst}"
-            msg2 "Copied: ${_f}"
-            (( _sh_copied++ )) || true
-        fi
-    done
-    if [ $_sh_copied -gt 0 ]; then
-        ok "steam_helper/steam.exe bootstrap: ${_sh_copied} file(s)"
-    else
-        warn "steam_helper.exe not found in Proton source — some overlay features may not work"
-    fi
-
-    # gameoverlayrenderer
-    _overlay_files=(
-        "lib/wine/x86_64-unix/gameoverlayrenderer.so"
-        "lib/wine/i386-unix/gameoverlayrenderer.so"
-    )
-    _ov_copied=0
-    for _f in "${_overlay_files[@]}"; do
-        _src="${_proton_src}/${_f}"
-        _dst="${_wine_lib_dir}/${_f#lib/wine/}"
-        if [ -f "${_src}" ]; then
-            mkdir -p "$(dirname "${_dst}")"
-            cp -f "${_src}" "${_dst}"
-            msg2 "Copied: ${_f}"
-            (( _ov_copied++ )) || true
-        fi
-    done
-    if [ $_ov_copied -gt 0 ]; then
-        ok "gameoverlayrenderer bootstrap: ${_ov_copied} file(s)"
-    else
-        warn "gameoverlayrenderer.so not found in Proton source — in-game overlay may not work"
-    fi
-
-    # steamclient.dll (some Proton builds ship this separately)
-    _sc_files=(
-        "lib/wine/x86_64-windows/steamclient.dll"
-        "lib/wine/i386-windows/steamclient.dll"
-        "lib/wine/x86_64-windows/steamclient64.dll"
-        "lib/wine/i386-windows/steamclient64.dll"
-    )
-    _sc_copied=0
-    for _f in "${_sc_files[@]}"; do
-        _src="${_proton_src}/${_f}"
-        _dst="${_wine_lib_dir}/${_f#lib/wine/}"
-        if [ -f "${_src}" ]; then
-            mkdir -p "$(dirname "${_dst}")"
-            cp -f "${_src}" "${_dst}"
-            msg2 "Copied: ${_f}"
-            (( _sc_copied++ )) || true
-        fi
-    done
-    if [ $_sc_copied -gt 0 ]; then
-        ok "steamclient bootstrap: ${_sc_copied} file(s)"
-    else
-        msg2 "steamclient.dll not found in Proton source (may not be needed)"
-    fi
+    # NOTE: Proton download path was REMOVED — Proton tarballs break steamclient.dll
+    # Build from GE source instead (NEUTRON_STEAM_BRIDGE=ge)
+    warn "Proton download path REMOVED — Proton tarballs break steamclient.dll"
+    warn "Build lsteamclient from GE source instead (NEUTRON_STEAM_BRIDGE=ge)"
+    warn "No additional Steam component bootstrap (Proton source not used)"
 fi
-
-# Clean up downloaded Proton temp dir if we created one
-[ -n "${_dl_tmp:-}" ] && [ -d "${_dl_tmp:-}" ] && rm -rf "${_dl_tmp}"
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  Ship DXVK and VKD3D-Proton config files
