@@ -211,7 +211,6 @@ else
     # Build lsteamclient from GE source instead (NEUTRON_STEAM_BRIDGE=ge).
     warn "Proton download path REMOVED — Proton tarballs break steamclient.dll"
     warn "Build lsteamclient from GE source instead (NEUTRON_STEAM_BRIDGE=ge)"
-    msg2 "No lsteamclient bootstrap (use NEUTRON_STEAM_BRIDGE=ge to build from source)"
 fi
 
 # ══════════════════════════════════════════════════════════════════════════════

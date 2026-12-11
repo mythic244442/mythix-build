@@ -91,6 +91,7 @@ WINE_LIBS := \
     helper.sh \
     install-from-build.sh \
     wine-tkg-patcher.sh \
+    Containerfile \
     deps-tkg
 WINE_CFG  := customization.cfg
 
