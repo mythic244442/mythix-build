@@ -543,6 +543,13 @@ wine-builder --source staging --container
 > whether to build natively or in a container. The image is built (and
 > rebuilt when the `Containerfile` or your UID changes) automatically on
 > first use. Output still lands in your normal `buildz/` on the host.
+>
+> The container build re-executes the script inside the image with the same
+> arguments, mounting the source tree and data dir into the container. The
+> launcher script is mounted under a normalised name (`wine-builder.sh`) so it
+> works whether installed as `wine-builder` (no `.sh`) or run from the source
+> tree. A `ccache` named volume persists across container builds for fast
+> recompiles. Podman uses `--userns=keep-id`; Docker uses `--user $(id -u):$(id -g)`.
 
 Continue an interrupted build:
 
@@ -637,6 +644,12 @@ Interactive wizard:
 ```bash
 neutron-builder
 ```
+
+On a bare interactive run (no `--profile`/`--source`), the builder shows a
+menu with release profiles first (recommended — they carry patch groups, Steam
+bridge, and Wayland config) and then raw Wine sources. Use `fzf` if available
+for a fuzzy picker, otherwise a numbered `select` menu. The wizard sets
+`PROFILE_NAME` or `WINE_SOURCE_KEY` and proceeds as with the CLI flags.
 
 Valve proton-wine (branch picker):
 
@@ -792,8 +805,9 @@ See [`profiles/README.md`](mythix-neutron_builder/profiles/README.md).
 | `--dxvk-only` | Rebuild DXVK only (skip Wine) |
 | `--vkd3d-only` | Rebuild VKD3D-Proton only (skip Wine) |
 | `--reinstall-components` | Re-package without rebuilding |
-| `--container` | Build inside the neutron container image (Podman) |
+| `--container` | Build inside the wine container image (Podman/Docker) |
 | `--no-container` | Build natively on the host, skip the container prompt |
+| `--container-engine ENG` | Force `podman` or `docker` (default: auto-detect) |
 | `--kron4ek-redist BUILD_DIR [PKG_DIR]` | Maintenance: re-run the compat redist step against an existing build dir |
 | `--patches GROUPS` | Patch groups to apply (`all`, `none`, or comma-separated names) |
 | `--patches-dir PATH` | Alternate patches directory |
@@ -1020,9 +1034,10 @@ For non-profile builds (plain `--source kron4ek-tkg` etc.), neutron-builder
 auto-bootstraps proprietary Steam components during packaging as a fallback.
 It searches local Proton installs (Hotfix, Experimental, 9.0, 8.0, and any
 `Proton*` directory) across all Steam library roots. If no local Proton is found,
-it **downloads from [Kron4ek/proton-archive](https://github.com/Kron4ek/proton-archive)**
-(defaults to proton-10.0-4) — a last resort, since those binaries are
-ABI-matched to Proton's own Wine, not the one being packaged.
+**Proton tarballs are no longer downloaded** — they break `steamclient.dll` ABI
+matching. Instead, build `lsteamclient` from GE source by setting
+`NEUTRON_STEAM_BRIDGE=ge` in your customization.cfg, or provide a local Proton
+install with a compatible `lsteamclient.dll`.
 
 **Components bootstrapped:**
 
@@ -1563,7 +1578,10 @@ Podman uses `--userns=keep-id`; Docker uses `--user $(id -u):$(id -g)`.
 > packages that are easy to get wrong on a host — and `gcc-multilib` conflicts with
 > the i686 cross-compilers on Ubuntu 24.04. The image gets this exactly right once.
 > The Wayland driver in particular needs `libxkbregistry-dev` (a separate package
-> from `libxkbcommon-dev` on 24.04), which the image already carries.
+> from `libxkbcommon-dev` on 24.04), which the image already carries. The image
+> also bakes an OpenCL compat symlink (`/usr/include/OpenCL/opencl.h` → `/usr/include/CL/cl.h`)
+> at build time, so the unprivileged build user doesn't need sudo for the OpenCL
+> header path Wine's configure expects.
 
 ---
 
