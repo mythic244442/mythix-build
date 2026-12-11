@@ -1092,23 +1092,6 @@ portable build.
 `_configure_args`, `_configure_args32`, and `_configure_args64` must be Bash arrays.
 `neutron-build-core.sh` re-sources the cfg file to expand them at configure time.
 
-#### GTA IV — Real-World Test Case
-
-GTA IV on Steam works correctly with a neutron-built kron4ek-tkg 11.5 Wine package.
-It is a useful reference case because it exercises several things simultaneously:
-
-- **lsteamclient** — GTA IV's launcher calls SteamAPI. Without lsteamclient, the
-  game hangs at a black screen. The auto-bootstrap step picks it up from Proton
-  Experimental.
-- **OpenVR disabled** — GTA IV bundles `openvr_api.dll`. Without the
-  `openvr_api_dxvk=disabled;vrclient_x64=disabled;vrclient=disabled` overrides, Wine
-  tries to load the VR client and hits an assertion crash at startup.
-- **DXVK in prefix** — GTA IV uses D3D9. The first-launch prefix initialization
-  installs DXVK automatically, so there is no manual `setup_dxvk.sh` step.
-- **Host-native launch** — the `toolmanifest.vdf` omits `require_tool_appid`, so
-  Steam runs the package directly without the SLR Sniper container. This is what
-  makes ntsync and direct Vulkan driver access work correctly.
-
 #### Installing to Steam
 
 After a successful build, copy the package (single command — paste the whole block):
