@@ -8,7 +8,7 @@ version = "1.0.0"
 description = "Wine / Neutron / Proton build toolkit — Python TUI/GUI frontend over the shell engines"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = { text = "GPL-2.0" }
 authors = [{ name = "Luna" }]
 keywords = ["wine", "proton", "neutron", "steam", "dxvk", "vkd3d", "linux-gaming"]
 classifiers = [
@@ -18,6 +18,7 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "License :: OSI Approved :: GNU General Public License v2 (GPLv2)",
     "Topic :: Games/Entertainment",
     "Topic :: System :: Emulators",
 ]
@@ -37,8 +38,8 @@ dev = [
 mythix = "mythix_build_system.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/blu2442/mythix-build-system"
-Issues = "https://github.com/blu2442/mythix-build-system/issues"
+Homepage = "https://github.com/mythic244442/mythix-build"
+Issues = "https://github.com/mythic244442/mythix-build/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["mythix_build_system"]

@@ -1622,5 +1622,5 @@ rm -rf ~/.config/mythix-build ~/.local/share/mythix-* ~/.cache/mythix-build
 For the Python frontend:
 
 ```bash
-pip uninstall mythix-build-system
+pip uninstall mythix-build
 ```
