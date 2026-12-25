@@ -1624,3 +1624,33 @@ For the Python frontend:
 ```bash
 pip uninstall mythix-build
 ```
+
+---
+
+## Donations
+
+Buy Me a Coffee: 
+
+https://buymeacoffee.com/blu1024
+
+Crypto-Currency:
+
+|USDC| - 0xa3e55cb3abee0ae0e3ed74c4bc76c3269799b6b0
+
+|BitCoin| - bc1qmmhjg44sgakd5exkhyd7dzdnvx783nykzaua4gz6x5zvrwafmupsytl3pn
+
+|Ethereum| - 0xa3e55cb3abee0ae0e3ed74c4bc76c3269799b6b0
+
+|XRP| - r4PVJMjog2ZES5pAgoqr6SoZrVkUkJ3mFe / destination tag: 773270484
+
+|Solana| - Dh7UitsxnrmqMNDjtyqXVwokoHiLJhqFk7Z2QWoQiN6t
+
+|LiteCoin| - MQZeMKyYnTfxDBYkUp8SzK5pSkNyK2VQ9r
+
+|Aave| - 0xa3e55cb3abee0ae0e3ed74c4bc76c3269799b6b0
+
+|Chainlink| - 0xa3e55cb3abee0ae0e3ed74c4bc76c3269799b6b0
+
+|Stellar Lumens| - GDYO3UZR4PVEUSEKTGGNKZP74WMMCS6BDLLSSGRPPEGA7NJ6KOW5EKL2 / memo: 521858707
+
+|Bonk| - Dh7UitsxnrmqMNDjtyqXVwokoHiLJhqFk7Z2QWoQiN6t
